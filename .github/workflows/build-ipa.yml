@@ -1,52 +1,80 @@
 
-name: MyProject iOS IPA Build
+name: MyProject Unsigned IPA Build
 
 on:
-  workflow_dispatch:
   push:
     branches:
       - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: macos-26
+    timeout-minutes: 40
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Show Xcode Version
+        run: xcodebuild -version
 
-      - name: Check Project Configuration
+      - name: Install XcodeGen
         run: |
-          echo "MyProject build started"
-          xcodebuild -version
+          brew install xcodegen
           xcodegen --version
 
       - name: Generate Xcode Project
         run: xcodegen generate
 
-      - name: Build iOS Application
+      - name: Build Unsigned iOS App
         run: |
           xcodebuild \
             -project MyProject.xcodeproj \
             -scheme MyProject \
-            -sdk iphoneos \
             -configuration Release \
+            -sdk iphoneos \
             -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO \
-            -derivedDataPath build \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
             build
 
-      - name: Package IPA
+      - name: Verify App and Keyboard
         run: |
-          mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/MyProject.app Payload/
-          zip -r MyProject-unsigned.ipa Payload
+          APP="build/DerivedData/Build/Products/Release-iphoneos/MyProject.app"
 
-      - name: Upload IPA
+          test -d "$APP" || {
+            echo "ERROR: MyProject.app not found"
+            exit 1
+          }
+
+          test -d "$APP/PlugIns/MyKeyboard.appex" || {
+            echo "ERROR: Keyboard extension not embedded"
+            exit 1
+          }
+
+          echo "App and keyboard extension verified."
+
+      - name: Package Unsigned IPA
+        run: |
+          APP="build/DerivedData/Build/Products/Release-iphoneos/MyProject.app"
+
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+
+          ditto -c -k --sequesterRsrc Payload MyProject-unsigned.ipa
+
+          test -s MyProject-unsigned.ipa
+
+      - name: Upload Unsigned IPA
         uses: actions/upload-artifact@v4
         with:
-          name: MyProject-IPA
+          name: MyProject-Unsigned-IPA
           path: MyProject-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
